@@ -981,7 +981,7 @@ class AboutPage extends StatelessWidget {
                 const SizedBox(height: 20),
                 const Text('HAKnet', style: TextStyle(fontSize: 27, color: Color(0xFF3657A7), fontWeight: FontWeight.bold)),
                 const SizedBox(height: 12),
-                const Text('سازنده: عبدالهی خسروشاهی', style: TextStyle(fontSize: 18)),
+                const Text('دبیرستان پسرانه آرسام', style: TextStyle(fontSize: 18)),
                 const SizedBox(height: 12),
                 const Text('نسخه 1.0.0'),
                 const SizedBox(height: 18),
