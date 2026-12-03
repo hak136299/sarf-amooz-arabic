@@ -1,0 +1,118 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Create Android platform
+        run: flutter create --platforms=android .
+
+
+      - name: Configure Android exit behavior
+        run: |
+          python3 <<'PYCODE'
+          from pathlib import Path
+          import re
+
+          # Generate MainActivity with a native method to remove the app task.
+          gradle = Path("android/app/build.gradle.kts")
+          if not gradle.exists():
+              gradle = Path("android/app/build.gradle")
+          if not gradle.exists():
+              raise SystemExit("ERROR: Android Gradle file not found")
+
+          content = gradle.read_text()
+          match = re.search(r"namespace\s*[= ]\s*['\"]([^'\"]+)", content)
+          if not match:
+              raise SystemExit("ERROR: Android namespace not found")
+
+          package_name = match.group(1)
+          package_path = Path("android/app/src/main/kotlin") / Path(*package_name.split("."))
+          package_path.mkdir(parents=True, exist_ok=True)
+
+          activity = f"""package {package_name}
+
+          import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.MethodChannel
+
+          class MainActivity : FlutterActivity() {{
+              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
+                  super.configureFlutterEngine(flutterEngine)
+                  MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sarfamooz/exit")
+                      .setMethodCallHandler {{ call, result ->
+                          if (call.method == "finishAndRemoveTask") {{
+                              finishAndRemoveTask()
+                              result.success(null)
+                          }} else {{
+                              result.notImplemented()
+                          }}
+                      }}
+              }}
+          }}
+          """
+          (package_path / "MainActivity.kt").write_text(activity)
+
+          # Connect the Flutter exit button to the native Android method.
+          dart_file = Path("lib/main.dart")
+          if not dart_file.exists():
+              raise SystemExit("ERROR: lib/main.dart not found")
+          dart = dart_file.read_text()
+
+          if "package:flutter/services.dart" not in dart:
+              dart = dart.replace(
+                  "import 'package:flutter/material.dart';",
+                  "import 'package:flutter/material.dart';\nimport 'package:flutter/services.dart';",
+                  1
+              )
+
+          pattern = re.compile(
+              r'if\s*\(shouldExit\s*==\s*true\)\s*'
+              r'(?:\{.*?\}|SystemNavigator\.pop\(\);)',
+              re.S
+          )
+          replacement = (
+              "if (shouldExit == true) {\n"
+              "                  await MethodChannel('sarfamooz/exit')"
+              ".invokeMethod('finishAndRemoveTask');\n"
+              "                }"
+          )
+          dart, count = pattern.subn(replacement, dart, count=1)
+          if count != 1:
+              raise SystemExit(
+                  "ERROR: Could not find the expected exit-button code in lib/main.dart; "
+                  "no APK was built."
+              )
+
+          dart_file.write_text(dart)
+          print("Configured native finishAndRemoveTask and Flutter exit channel.")
+          PYCODE
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Generate App Icon
+        run: dart run flutter_launcher_icons
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sarf-Amooz-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
